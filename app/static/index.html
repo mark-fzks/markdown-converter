@@ -368,6 +368,18 @@
     }
   };
 
+  // Equations are images; give plain-text pastes their TeX source instead.
+  const plainText = (body) => {
+    const swaps = [...body.querySelectorAll("img.equation")].map((img) => {
+      const tex = img.ownerDocument.createTextNode(`$${img.alt}$`);
+      img.replaceWith(tex);
+      return [img, tex];
+    });
+    const text = body.innerText;
+    for (const [img, tex] of swaps) tex.replaceWith(img);
+    return text;
+  };
+
   const plainPayload = () => {
     const body = $("frame").contentDocument.body;
     const copy = body.cloneNode(true);
@@ -376,7 +388,7 @@
     copy.querySelectorAll("img").forEach((img, i) => {
       if (shown[i].width) img.setAttribute("width", Math.round(shown[i].width));
     });
-    return { html: cleanCopy(copy).innerHTML, text: body.innerText };
+    return { html: cleanCopy(copy).innerHTML, text: plainText(body) };
   };
 
   const themedPayload = () => {
@@ -391,7 +403,7 @@
       if (view.getComputedStyle(body.children[i]).display === "none") wrapper.children[i].remove();
       else inlineStyles(body.children[i], wrapper.children[i], cs);
     }
-    return { html: wrapper.outerHTML, text: body.innerText };
+    return { html: wrapper.outerHTML, text: plainText(body) };
   };
 
   const copyRich = async () => {

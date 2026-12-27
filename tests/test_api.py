@@ -274,3 +274,26 @@ def test_long_table_continues_on_the_next_page(client):
     response = client.post("/api/convert", data={"text": text, "to": "pdf", "pdf_engine": "typst"})
     assert response.status_code == 200
     assert int(re.search(rb"/Count (\d+)", response.content)[1]) >= 2
+
+
+def test_docs_and_schema_need_a_login(env):
+    from app.main import app
+
+    env.setenv("AUTH_USERNAME", "mark")
+    env.setenv("AUTH_PASSWORD", "secret")
+    get_settings.cache_clear()
+    with TestClient(app) as client:
+        for path in ("/docs", "/openapi.json"):
+            assert client.get(path).status_code == 401
+            assert client.get(path, auth=("mark", "secret")).status_code == 200
+        assert client.get("/static/index.html").status_code == 404
+
+
+@typst_required
+def test_rich_text_draws_equations_it_cannot_write_as_text(client):
+    text = "Simple $E = mc^2$.\n\n$$\\frac{a}{b}$$\n\nUnknown $\\nosuchmacro{x}$\n"
+    body = client.post("/api/convert", data={"text": text, "to": "rich-text"}).text
+    assert body.count("data:image/png") == 1
+    assert r'alt="\frac{a}{b}"' in body
+    assert "<em>E</em>" in body
+    assert "nosuchmacro" in body and "<math" not in body

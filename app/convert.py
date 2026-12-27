@@ -29,6 +29,8 @@ INPUT_FORMATS = ("markdown", "gfm", "commonmark", "commonmark_x", "markdown_stri
 
 _LUA_FILTER = Path(__file__).with_name("normalize.lua")
 
+_MATH_IMAGES = Path(__file__).with_name("math_images.lua")
+
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
 
@@ -232,8 +234,10 @@ def _pandoc_command(
     if options.number_sections:
         cmd.append("--number-sections")
     cmd += ["--syntax-highlighting", options.highlight_style]
-    # WeasyPrint and most paste targets cannot show MathML; browsers can.
-    if fmt.key in {"html", "html-fragment", "revealjs", "epub"} and not writer_override:
+    # Browsers can show MathML; WeasyPrint and most paste targets cannot.
+    if fmt.key == "rich-text" or writer_override:
+        cmd += ["--math-method", "plain", "--lua-filter", str(_MATH_IMAGES)]
+    elif fmt.key in {"html", "html-fragment", "revealjs", "epub"}:
         cmd += ["--math-method", "mathml"]
 
     # Office formats take their look from a reference document.

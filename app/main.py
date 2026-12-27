@@ -13,8 +13,8 @@ from typing import Annotated, Iterable
 
 import anyio
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
 from .archive import ArchiveError, build_zip, safe_extract
@@ -69,10 +69,11 @@ app = FastAPI(
     description="Convert markdown to PDF, Word and ~25 other formats.",
     version="1.0.0",
     lifespan=lifespan,
+    # The built-in docs routes cannot require a login; see api_docs below.
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
-
-if STATIC_DIR.is_dir():
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.middleware("http")
@@ -108,6 +109,16 @@ async def index(_: Annotated[str | None, Depends(require_auth)]) -> HTMLResponse
     if not page.is_file():
         return HTMLResponse("<h1>Markdown Converter</h1><p>See <a href='/docs'>/docs</a>.</p>")
     return HTMLResponse(page.read_text(encoding="utf-8"))
+
+
+@app.get("/openapi.json", include_in_schema=False)
+async def api_schema(_: Annotated[str | None, Depends(require_auth)]) -> JSONResponse:
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+async def api_docs(_: Annotated[str | None, Depends(require_auth)]) -> HTMLResponse:
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title)
 
 
 @app.get("/api/formats")
