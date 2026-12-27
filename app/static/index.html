@@ -148,6 +148,7 @@
         <label><input type="checkbox" id="toc" /> Table of contents</label>
         <label><input type="checkbox" id="number_sections" /> Number sections</label>
         <label><input type="checkbox" id="mermaid" checked /> Render Mermaid diagrams</label>
+        <label id="themedWrap"><input type="checkbox" id="themed" /> Copy theme colours and fonts</label>
       </div>
 
       <details>
@@ -280,12 +281,53 @@
   drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
 
   // ---- PDF-only controls -------------------------------------------------
-  const syncEngine = () => $("engineWrap").classList.toggle("hidden", $("to").value !== "pdf");
+  const syncEngine = () => {
+    $("engineWrap").classList.toggle("hidden", $("to").value !== "pdf");
+    $("themedWrap").classList.toggle("hidden", $("to").value !== "rich-text");
+  };
   $("to").onchange = () => { syncEngine(); $("preview").classList.add("hidden"); };
 
   // ---- rich text -----------------------------------------------------------
-  // Most paste targets drop <style> blocks, so bake the theme into inline
-  // styles. Inherited properties are only written where they change.
+  // By default only structure is copied, so the text takes on the font, colour
+  // and background of wherever it lands. The few styles written here are ones
+  // paste targets cannot infer, and none sets a text or background colour.
+  const MONO = "font-family:Consolas,Menlo,monospace";
+  const CELL = "border:1px solid #999;padding:4px 8px";
+
+  const addStyle = (el, css) => {
+    const own = el.getAttribute("style");
+    el.setAttribute("style", own ? `${css};${own}` : css);
+  };
+
+  const cleanCopy = (root) => {
+    root.querySelectorAll("script, style, link, template, [hidden]").forEach((el) => el.remove());
+    root.querySelectorAll('input[type="checkbox"]').forEach((el) =>
+      el.replaceWith(el.hasAttribute("checked") ? "\u2611 " : "\u2610 "));
+    // In-page links (footnotes, code line anchors) would point back at this app.
+    root.querySelectorAll('a[href^="#"]').forEach((el) => {
+      if (el.classList.contains("footnote-back")) el.remove();
+      else el.replaceWith(...el.childNodes);
+    });
+    // Syntax-highlighting spans mean nothing without the theme.
+    root.querySelectorAll("pre").forEach((el) => {
+      const code = document.createElement("code");
+      code.textContent = el.textContent;
+      el.replaceChildren(code);
+    });
+    root.querySelectorAll("*").forEach((el) => {
+      for (const { name } of [...el.attributes]) {
+        if (/^(class|id|role|tabindex|data-.*|aria-.*|on.*)$/.test(name)) el.removeAttribute(name);
+      }
+    });
+    root.querySelectorAll("pre, code").forEach((el) => addStyle(el, MONO));
+    root.querySelectorAll("table").forEach((el) => addStyle(el, "border-collapse:collapse"));
+    root.querySelectorAll("th, td").forEach((el) => addStyle(el, CELL));
+    return root;
+  };
+
+  // With "Copy theme colours and fonts" on: most paste targets drop <style>
+  // blocks, so bake the theme into inline styles. Inherited properties are only
+  // written where they change.
   const INHERITED = ["color", "font-family", "font-size", "font-weight", "font-style", "line-height", "text-align", "white-space"];
   const BOXED = ["margin-top", "margin-bottom", "margin-left", "padding-top", "padding-right", "padding-bottom", "padding-left"];
   const SIDES = ["top", "right", "bottom", "left"];
@@ -326,7 +368,18 @@
     }
   };
 
-  const richPayload = () => {
+  const plainPayload = () => {
+    const body = $("frame").contentDocument.body;
+    const copy = body.cloneNode(true);
+    // Size images as the preview shows them; diagrams are rendered at 3x.
+    const shown = body.querySelectorAll("img");
+    copy.querySelectorAll("img").forEach((img, i) => {
+      if (shown[i].width) img.setAttribute("width", Math.round(shown[i].width));
+    });
+    return { html: cleanCopy(copy).innerHTML, text: body.innerText };
+  };
+
+  const themedPayload = () => {
     const view = $("frame").contentWindow;
     const body = view.document.body;
     const wrapper = document.createElement("div");
@@ -342,7 +395,7 @@
   };
 
   const copyRich = async () => {
-    const { html, text } = richPayload();
+    const { html, text } = $("themed").checked ? themedPayload() : plainPayload();
     if (navigator.clipboard && window.ClipboardItem) {
       try {
         await navigator.clipboard.write([new ClipboardItem({
@@ -364,11 +417,24 @@
     return copied;
   };
 
+  // Selecting text in the preview and pressing Ctrl+C would otherwise make the
+  // browser copy the page's own background along with it.
+  const copySelection = (e) => {
+    const selection = $("frame").contentWindow.getSelection();
+    if ($("themed").checked || selection.isCollapsed) return;
+    const holder = document.createElement("div");
+    holder.append(selection.getRangeAt(0).cloneContents());
+    e.clipboardData.setData("text/html", cleanCopy(holder).innerHTML);
+    e.clipboardData.setData("text/plain", selection.toString());
+    e.preventDefault();
+  };
+
   const showRich = (html) => new Promise((resolve) => {
     const frame = $("frame");
     frame.onload = () => {
       const height = frame.contentDocument.documentElement.scrollHeight;
       frame.style.height = Math.min(Math.max(height + 4, 160), 640) + "px";
+      frame.contentDocument.addEventListener("copy", copySelection);
       resolve();
     };
     $("preview").classList.remove("hidden");
