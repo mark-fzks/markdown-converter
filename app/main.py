@@ -21,6 +21,7 @@ from .archive import ArchiveError, build_zip, safe_extract
 from .auth import require_auth, warn_if_open
 from .config import Settings, get_settings
 from .convert import (
+    INPUT_FORMATS,
     ConversionError,
     ConvertOptions,
     convert_file,
@@ -175,6 +176,9 @@ def _options_from_form(
         get_format(to)
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    # Other readers (rst, latex, ...) have include directives that read any file.
+    if from_format not in INPUT_FORMATS:
+        raise ConversionError(f"unknown input format: {from_format!r}")
     if papersize not in PAPER_SIZES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown paper size: {papersize!r}")
     if highlight_style not in HIGHLIGHT_STYLES:
@@ -204,6 +208,11 @@ def _options_from_form(
         mermaid=mermaid,
         metadata=metadata,
     )
+
+
+def _header_safe(value: str) -> str:
+    """HTTP headers are latin-1 on one line; anything else would be a 500."""
+    return " ".join(value.split()).encode("latin-1", "replace").decode("latin-1")
 
 
 async def _run_conversion(source: Path, options: ConvertOptions, settings: Settings, out_dir: Path):
@@ -267,9 +276,9 @@ async def api_convert(
         raise
 
     fmt = options.output_format
-    headers = {"Content-Disposition": f'attachment; filename="{stem}{fmt.ext}"'}
+    headers = {}
     if outcome.warnings:
-        headers["X-Conversion-Warnings"] = "; ".join(outcome.warnings)[:900]
+        headers["X-Conversion-Warnings"] = _header_safe("; ".join(outcome.warnings)[:900])
 
     return FileResponse(
         outcome.path,
@@ -359,7 +368,7 @@ async def api_convert_batch(
         shutil.rmtree(workdir, ignore_errors=True)
         raise
 
-    headers = {"Content-Disposition": f'attachment; filename="{stem}.zip"'}
+    headers = {}
     if failures:
         headers["X-Conversion-Warnings"] = f"{len(failures)} document(s) failed; see conversion-errors.txt"
 

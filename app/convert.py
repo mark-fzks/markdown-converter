@@ -6,6 +6,7 @@ import logging
 import re
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,7 +19,20 @@ log = logging.getLogger(__name__)
 
 DEFAULT_INPUT_FORMAT = "markdown"
 
-_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
+# Pandoc's own markdown wants blank lines where GitHub, chat apps and most
+# editors do not; without these, a list under a sentence collapses into it.
+_LENIENT_MARKDOWN = (
+    "markdown+lists_without_preceding_blankline+autolink_bare_uris"
+    "-blank_before_header-blank_before_blockquote"
+)
+INPUT_FORMATS = ("markdown", "gfm", "commonmark", "commonmark_x", "markdown_strict", "markdown_mmd", "markdown_phpextra")
+
+_LUA_FILTER = Path(__file__).with_name("normalize.lua")
+
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+
+_UNSAFE_NAME = re.compile(r"[^\w. -]+")
 
 
 class ConversionError(RuntimeError):
@@ -99,6 +113,9 @@ def convert_file(
     else:
         _run_pandoc(_pandoc_command(prepared, target, options, settings, theme, fmt), settings, workdir)
 
+    if fmt.key == "docx" and not theme.reference_for(fmt.ext):
+        _add_word_table_borders(target)
+
     if not target.is_file() or target.stat().st_size == 0:
         raise ConversionError("the converter produced no output")
 
@@ -126,10 +143,16 @@ def _prepare_source(
     warnings: list[str],
 ) -> tuple[Path, int]:
     """Run pre-pandoc transforms, returning the path pandoc should read."""
+    text = source.read_text(encoding="utf-8", errors="replace")
+    spaced = separate_tables(text)
+    if spaced != text:
+        text = spaced
+        source = source.with_name(f"{source.stem}.prepared{source.suffix or '.md'}")
+        source.write_text(text, encoding="utf-8")
+
     if not options.mermaid or not settings.mermaid_enabled:
         return source, 0
 
-    text = source.read_text(encoding="utf-8", errors="replace")
     # SVG keeps HTML output crisp; everything else is safest with a raster image.
     image_format = "svg" if fmt.key in {"html", "html-fragment", "revealjs", "epub"} else "png"
     result = render_mermaid_blocks(text, source.parent, settings, image_format)
@@ -140,6 +163,35 @@ def _prepare_source(
     prepared = source.with_name(f"{source.stem}.mermaid{source.suffix or '.md'}")
     prepared.write_text(result.markdown, encoding="utf-8")
     return prepared, result.rendered
+
+
+def separate_tables(text: str) -> str:
+    """Put a blank line before a pipe table that directly follows a paragraph.
+
+    No pandoc extension covers this, and without it the table becomes text.
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    fence = ""
+    for i, line in enumerate(lines):
+        marker = _FENCE.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not line.strip(" \t\r`~"):
+                fence = ""
+        elif marker:
+            fence = marker[1]
+        elif (
+            "|" in line
+            and i + 1 < len(lines)
+            and "|" in lines[i + 1]
+            and _TABLE_RULE.match(lines[i + 1])
+            and out
+            and out[-1].strip()
+            and "|" not in out[-1]
+        ):
+            out.append("")
+        out.append(line)
+    return "\n".join(out)
 
 
 # --------------------------------------------------------------------------
@@ -163,7 +215,8 @@ def _pandoc_command(
 
     cmd = [
         settings.pandoc_bin,
-        "--from", options.from_format,
+        "--from", _LENIENT_MARKDOWN if options.from_format == "markdown" else options.from_format,
+        "--lua-filter", str(_LUA_FILTER),
         "--to", writer,
         "--resource-path", str(workdir),
         "--output", str(target),
@@ -178,10 +231,10 @@ def _pandoc_command(
         cmd += ["--toc", "--toc-depth", str(max(1, min(options.toc_depth, 6)))]
     if options.number_sections:
         cmd.append("--number-sections")
-    if options.highlight_style == "none":
-        cmd.append("--no-highlight")
-    else:
-        cmd += ["--highlight-style", options.highlight_style]
+    cmd += ["--syntax-highlighting", options.highlight_style]
+    # WeasyPrint and most paste targets cannot show MathML; browsers can.
+    if fmt.key in {"html", "html-fragment", "revealjs", "epub"} and not writer_override:
+        cmd += ["--math-method", "mathml"]
 
     # Office formats take their look from a reference document.
     if fmt.reference_doc:
@@ -203,6 +256,12 @@ def _pandoc_command(
         cmd += ["--pdf-engine", options.resolved_pdf_engine(settings)]
         if theme.typst_template:
             cmd += ["--template", str(theme.typst_template)]
+
+    if writer == "typst" or (fmt.key == "pdf" and options.resolved_pdf_engine(settings) == "typst"):
+        # Pandoc wraps tables in figures, which Typst will not split over pages.
+        header = workdir / "_typst-header.typ"
+        header.write_text("#show figure.where(kind: table): set block(breakable: true)\n", encoding="utf-8")
+        cmd += ["--include-in-header", str(header)]
 
     if fmt.key in {"pdf", "typst", "latex"}:
         cmd += ["-V", f"papersize={options.papersize}", "-V", f"fontsize={options.fontsize}"]
@@ -246,6 +305,30 @@ def _run_pandoc(cmd: list[str], settings: Settings, cwd: Path) -> None:
 def _tidy_stderr(stderr: str, limit: int = 1500) -> str:
     text = (stderr or "").strip() or "the converter failed without a message"
     return text[-limit:]
+
+
+def _add_word_table_borders(docx: Path) -> None:
+    """Give pandoc's default Word table style gridlines and a bold header."""
+    edges = "".join(
+        f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/>'
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV")
+    )
+    patched = docx.with_suffix(".tmp")
+    with zipfile.ZipFile(docx) as src, zipfile.ZipFile(patched, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename == "word/styles.xml":
+                before, found, style = data.decode("utf-8").partition('w:styleId="Table"')
+                # Schema order: tblInd, tblBorders, tblCellMar; and rPr before tcPr.
+                style = style.replace("<w:tblCellMar>", f"<w:tblBorders>{edges}</w:tblBorders><w:tblCellMar>", 1)
+                style = style.replace(
+                    '<w:tblStylePr w:type="firstRow">',
+                    '<w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr>',
+                    1,
+                )
+                data = (before + found + style).encode("utf-8")
+            dst.writestr(item, data)
+    patched.replace(docx)
 
 
 # --------------------------------------------------------------------------
