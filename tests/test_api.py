@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import io
 import zipfile
 
@@ -115,6 +116,8 @@ def test_convert_text_to_rich_text(client, sample_markdown):
     assert response.headers["content-disposition"].endswith('.html"')
     body = response.text
     assert "<table" in body and "<style>" in body
+    # Light themes must not end up on pandoc's dark-mode background.
+    assert body.rindex("color-scheme: light;") > body.find("color-scheme: light dark")
 
 
 @pandoc_required
@@ -216,3 +219,81 @@ def test_batch_without_markdown_is_rejected(client):
     files = [("files", ("photo.png", b"\x89PNG\r\n", "image/png"))]
     response = client.post("/api/convert/batch", files=files, data={"to": "html"})
     assert response.status_code == 400
+
+
+TABLES = """Intro line:
+| Name | Notes |
+|---|---|
+| a | one<br>two |
+
+Some points:
+- first
+- second
+
+<table><tr><th>H1</th></tr><tr><td>cell</td></tr></table>
+"""
+
+
+@pandoc_required
+def test_lists_and_tables_directly_under_text(client):
+    body = client.post("/api/convert", data={"text": TABLES, "to": "html-fragment"}).text
+    assert body.count("<table") == 2
+    assert "<li>first</li>" in body
+
+
+@pandoc_required
+def test_docx_tables_are_real_and_have_gridlines(client):
+    import io
+    import zipfile
+
+    response = client.post("/api/convert", data={"text": TABLES, "to": "docx"})
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    document = archive.read("word/document.xml").decode()
+    assert document.count("<w:tbl>") == 2
+    assert "<w:br" in document
+    assert "<w:tblBorders>" in archive.read("word/styles.xml").decode()
+
+
+def test_from_only_accepts_markdown_flavours(client):
+    response = client.post("/api/convert", data={"text": "x", "to": "plain", "from": "rst"})
+    assert response.status_code == 422
+
+
+@pandoc_required
+def test_accented_filename_survives(client):
+    from urllib.parse import quote
+
+    response = client.post("/api/convert", data={"text": "x", "to": "plain", "filename": "jelentés"})
+    assert quote("jelentés.txt") in response.headers["content-disposition"]
+
+
+@typst_required
+def test_long_table_continues_on_the_next_page(client):
+    rows = "\n".join(f"| {i} | row |" for i in range(120))
+    text = f"| n | t |\n|---|---|\n{rows}\n"
+    response = client.post("/api/convert", data={"text": text, "to": "pdf", "pdf_engine": "typst"})
+    assert response.status_code == 200
+    assert int(re.search(rb"/Count (\d+)", response.content)[1]) >= 2
+
+
+def test_docs_and_schema_need_a_login(env):
+    from app.main import app
+
+    env.setenv("AUTH_USERNAME", "mark")
+    env.setenv("AUTH_PASSWORD", "secret")
+    get_settings.cache_clear()
+    with TestClient(app) as client:
+        for path in ("/docs", "/openapi.json"):
+            assert client.get(path).status_code == 401
+            assert client.get(path, auth=("mark", "secret")).status_code == 200
+        assert client.get("/static/index.html").status_code == 404
+
+
+@typst_required
+def test_rich_text_draws_equations_it_cannot_write_as_text(client):
+    text = "Simple $E = mc^2$.\n\n$$\\frac{a}{b}$$\n\nUnknown $\\nosuchmacro{x}$\n"
+    body = client.post("/api/convert", data={"text": text, "to": "rich-text"}).text
+    assert body.count("data:image/png") == 1
+    assert r'alt="\frac{a}{b}"' in body
+    assert "<em>E</em>" in body
+    assert "nosuchmacro" in body and "<math" not in body

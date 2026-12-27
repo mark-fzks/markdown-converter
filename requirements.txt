@@ -1,5 +1,5 @@
-fastapi==0.141.1
-uvicorn[standard]==0.34.0
-python-multipart==0.0.20
-weasyprint==63.1
-httpx==0.28.1
+fastapi==0.169.0
+uvicorn[standard]==0.58.0
+python-multipart==0.0.37
+weasyprint==70.0
+httpx==0.29.0

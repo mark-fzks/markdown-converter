@@ -13,7 +13,9 @@ a single container.
 ## What it does
 
 **Rich text** — rendered in the browser and copied to the clipboard, ready to
-paste into Word, Outlook, Teams, Google Docs and the like (the web UI's default)
+paste into Word, Outlook, Teams, Google Docs and the like (the web UI's default).
+Only structure is copied, so text takes on the destination's font and colours;
+tick *Copy theme colours and fonts* to keep the theme's look instead.
 **Documents** — Word (`.docx`), PDF, OpenDocument (`.odt`), RTF
 **Slides** — PowerPoint (`.pptx`), reveal.js HTML
 **Web & ebook** — self-contained HTML, HTML fragment, EPUB
@@ -127,7 +129,7 @@ Every endpoint except `/healthz` sits behind HTTP Basic auth when
 | `mainfont`        | —            | Font name; must be installed in the container             |
 | `highlight_style` | `pygments`   | Or `tango`, `zenburn`, `breezedark`, …, `none`            |
 | `mermaid`         | `true`       | Render ```` ```mermaid ```` blocks as images              |
-| `from`            | `markdown`   | Input flavour: `gfm`, `commonmark_x`, `markdown_strict`   |
+| `from`            | `markdown`   | Input flavour: `gfm`, `commonmark_x`, `markdown_strict`, … |
 | `title`, `author` | —            | Override the YAML front-matter                            |
 | `filename`        | —            | Base name for the download                                |
 
@@ -228,7 +230,7 @@ a note to `X-Conversion-Warnings`; the rest of the document still converts.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-sudo apt-get install -y pandoc          # plus typst for the PDF tests
+# pandoc >= 3.8 and typst on PATH; distro pandoc packages are often too old
 uvicorn app.main:app --reload
 pytest -q
 ```

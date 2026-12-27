@@ -141,4 +141,6 @@ def _run_mmdc(source: Path, target: Path, settings: Settings) -> None:
     )
     if proc.returncode != 0 or not target.is_file():
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        raise RuntimeError(detail[-1] if detail else f"mmdc exited {proc.returncode}")
+        # The last lines are a stack trace; the reason is the line naming an error.
+        reason = next((line for line in detail if "error" in line.lower()), detail[-1] if detail else "")
+        raise RuntimeError(reason.strip() if reason else f"mmdc exited {proc.returncode}")

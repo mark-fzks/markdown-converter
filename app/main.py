@@ -13,14 +13,15 @@ from typing import Annotated, Iterable
 
 import anyio
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
 from .archive import ArchiveError, build_zip, safe_extract
 from .auth import require_auth, warn_if_open
 from .config import Settings, get_settings
 from .convert import (
+    INPUT_FORMATS,
     ConversionError,
     ConvertOptions,
     convert_file,
@@ -68,10 +69,11 @@ app = FastAPI(
     description="Convert markdown to PDF, Word and ~25 other formats.",
     version="1.0.0",
     lifespan=lifespan,
+    # The built-in docs routes cannot require a login; see api_docs below.
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
-
-if STATIC_DIR.is_dir():
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.middleware("http")
@@ -107,6 +109,16 @@ async def index(_: Annotated[str | None, Depends(require_auth)]) -> HTMLResponse
     if not page.is_file():
         return HTMLResponse("<h1>Markdown Converter</h1><p>See <a href='/docs'>/docs</a>.</p>")
     return HTMLResponse(page.read_text(encoding="utf-8"))
+
+
+@app.get("/openapi.json", include_in_schema=False)
+async def api_schema(_: Annotated[str | None, Depends(require_auth)]) -> JSONResponse:
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+async def api_docs(_: Annotated[str | None, Depends(require_auth)]) -> HTMLResponse:
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title)
 
 
 @app.get("/api/formats")
@@ -175,6 +187,9 @@ def _options_from_form(
         get_format(to)
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    # Other readers (rst, latex, ...) have include directives that read any file.
+    if from_format not in INPUT_FORMATS:
+        raise ConversionError(f"unknown input format: {from_format!r}")
     if papersize not in PAPER_SIZES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unknown paper size: {papersize!r}")
     if highlight_style not in HIGHLIGHT_STYLES:
@@ -204,6 +219,11 @@ def _options_from_form(
         mermaid=mermaid,
         metadata=metadata,
     )
+
+
+def _header_safe(value: str) -> str:
+    """HTTP headers are latin-1 on one line; anything else would be a 500."""
+    return " ".join(value.split()).encode("latin-1", "replace").decode("latin-1")
 
 
 async def _run_conversion(source: Path, options: ConvertOptions, settings: Settings, out_dir: Path):
@@ -267,9 +287,9 @@ async def api_convert(
         raise
 
     fmt = options.output_format
-    headers = {"Content-Disposition": f'attachment; filename="{stem}{fmt.ext}"'}
+    headers = {}
     if outcome.warnings:
-        headers["X-Conversion-Warnings"] = "; ".join(outcome.warnings)[:900]
+        headers["X-Conversion-Warnings"] = _header_safe("; ".join(outcome.warnings)[:900])
 
     return FileResponse(
         outcome.path,
@@ -359,7 +379,7 @@ async def api_convert_batch(
         shutil.rmtree(workdir, ignore_errors=True)
         raise
 
-    headers = {"Content-Disposition": f'attachment; filename="{stem}.zip"'}
+    headers = {}
     if failures:
         headers["X-Conversion-Warnings"] = f"{len(failures)} document(s) failed; see conversion-errors.txt"
 

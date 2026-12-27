@@ -152,3 +152,19 @@ def test_safe_extract_rejects_garbage(tmp_path):
     archive.write_bytes(b"definitely not a zip")
     with pytest.raises(ArchiveError):
         safe_extract(archive, tmp_path / "out", max_bytes=1 << 20, max_files=10)
+
+
+def test_separate_tables_leaves_code_and_existing_tables_alone():
+    from app.convert import separate_tables
+
+    fenced = "```\ntext\n| a | b |\n|---|---|\n```\n"
+    spaced = "text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+    assert separate_tables(fenced) == fenced
+    assert separate_tables(spaced) == spaced
+    assert separate_tables("text\n| a | b |\n|---|---|\n") == "text\n\n| a | b |\n|---|---|\n"
+
+
+def test_warning_header_is_latin1_safe():
+    from app.main import _header_safe
+
+    assert _header_safe("őrült\nhiba →") == "?rült hiba ?"
