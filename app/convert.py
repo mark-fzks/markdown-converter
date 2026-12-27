@@ -333,6 +333,9 @@ def _write_style_header(
     """
     parts: list[str] = []
     if css and not only_rules:
+        # Pandoc's own stylesheet follows the reader's dark mode, but themes are
+        # written for a light page. Placed first so a theme can opt back in.
+        parts.append("html { color-scheme: light; }")
         parts.append(css.read_text(encoding="utf-8", errors="replace"))
     if inject_page_rules:
         parts.append(

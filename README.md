@@ -15,7 +15,7 @@ a single container.
 **Rich text** — rendered in the browser and copied to the clipboard, ready to
 paste into Word, Outlook, Teams, Google Docs and the like (the web UI's default).
 Only structure is copied, so text takes on the destination's font and colours;
-tick *Copy theme colours and fonts* to keep the theme's look instead
+tick *Copy theme colours and fonts* to keep the theme's look instead.
 **Documents** — Word (`.docx`), PDF, OpenDocument (`.odt`), RTF
 **Slides** — PowerPoint (`.pptx`), reveal.js HTML
 **Web & ebook** — self-contained HTML, HTML fragment, EPUB

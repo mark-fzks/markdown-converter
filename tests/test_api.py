@@ -115,6 +115,8 @@ def test_convert_text_to_rich_text(client, sample_markdown):
     assert response.headers["content-disposition"].endswith('.html"')
     body = response.text
     assert "<table" in body and "<style>" in body
+    # Light themes must not end up on pandoc's dark-mode background.
+    assert body.rindex("color-scheme: light;") > body.find("color-scheme: light dark")
 
 
 @pandoc_required
