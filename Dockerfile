@@ -31,7 +31,10 @@ ARG MERMAID_CLI_VERSION=12.2.0
 ARG PUPPETEER_VERSION=25.19.0
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 WORKDIR /opt/mermaid
+# npm init names the package after this directory. "mermaid" 1.0.0 is a real,
+# vulnerable release, so scanners would flag it: give it a name of its own.
 RUN npm init -y >/dev/null \
+    && npm pkg set name=markdown-converter-diagrams private=true \
     && npm install --omit=dev \
         "@mermaid-js/mermaid-cli@${MERMAID_CLI_VERSION}" "puppeteer@${PUPPETEER_VERSION}"
 
